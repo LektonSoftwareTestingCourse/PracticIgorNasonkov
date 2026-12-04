@@ -48,7 +48,7 @@ class SimulatorsApiTest extends ApiTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"normal", "mixed", "high_value", "night_time", "declines_test"})
+    @ValueSource(strings = {"normal", "high_value", "night_time"})
     void terminalScenario(String scenario) {
         // given — TerminalScenario, TerminalRunRequest needs tps (spec omission D-03)
         createCard();

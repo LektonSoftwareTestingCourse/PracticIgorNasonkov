@@ -1,0 +1,110 @@
+# Additional HTTP-contract fixtures. Does not stop or reconfigure the real services.
+services:
+  api-logger-mutant:
+    image: smp-api-logger-dedup-mutant:local
+    build:
+      context: .
+      dockerfile: scripts/fixtures/logger-mutant.Dockerfile
+    profiles: [api-mutation]
+    environment:
+      SERVER_PORT: 8080
+      POSTGRES_HOST: ${DB_HOST}
+      POSTGRES_PORT: ${DB_PORT}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: "false"
+      SPRING_RABBITMQ_LISTENER_DIRECT_AUTO_STARTUP: "false"
+    ports:
+      - "${API_MUTANT_PORT:-28088}:8080"
+    networks: [smp-network]
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://localhost:8080/health"]
+      interval: 3s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+  api-http-faults:
+    image: python:3.13-alpine
+    profiles: [api-tests]
+    command: [python, /fixtures/http_faults.py]
+    volumes:
+      - ./scripts/fixtures/http_faults.py:/fixtures/http_faults.py:ro
+    ports:
+      - "${API_FAULT_CONTROL_PORT:-28099}:8080"
+    networks: [smp-network]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  api-fault-auth:
+    image: ghcr.io/${GHCR_USER:-local}/smp-authorization:latest
+    profiles: [api-tests]
+    environment:
+      SERVER_PORT: 8080
+      POSTGRES_HOST: ${DB_HOST}
+      POSTGRES_PORT: ${DB_PORT}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      CARD_MGMT_URL: http://api-http-faults:8080
+      BIN_LOOKUP_URL: http://bin-lookup:8080
+    ports:
+      - "${API_FAULT_AUTH_PORT:-28083}:8080"
+    networks: [smp-network]
+    depends_on:
+      api-http-faults:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://localhost:8080/health"]
+      interval: 3s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+  api-fault-gateway:
+    image: ghcr.io/${GHCR_USER:-local}/smp-gateway:latest
+    profiles: [api-tests]
+    environment:
+      SERVER_PORT: 8080
+      TRANSACTIONS_RATE_LIMIT_CAPACITY: 1
+      TRANSACTIONS_RATE_LIMIT_REFILL_PER_SECOND: 1
+      CIRCUIT_BREAKER_FAILURE_THRESHOLD: 3
+      CIRCUIT_BREAKER_OPEN_DURATION: 2s
+      SWITCH_URL: http://api-http-faults:8080
+      CARD_MGMT_URL: http://api-http-faults:8080
+      LOGGER_URL: http://api-http-faults:8080
+      AUTH_URL: http://api-fault-auth:8080
+    ports:
+      - "${API_FAULT_GATEWAY_PORT:-28080}:8080"
+    networks: [smp-network]
+    depends_on:
+      api-http-faults:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://localhost:8080/health"]
+      interval: 3s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+  api-fault-merchant:
+    image: ghcr.io/${GHCR_USER:-local}/smp-merchant-acquirer:latest
+    profiles: [api-tests]
+    environment:
+      SERVER_PORT: 8080
+      POSTGRES_HOST: ${DB_HOST}
+      POSTGRES_PORT: ${DB_PORT}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      GATEWAY_URL: http://api-http-faults:8080
+      CARD_MGMT_URL: http://api-http-faults:8080
+    ports:
+      - "${API_FAULT_MERCHANT_PORT:-28084}:8080"
+    networks: [smp-network]
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://localhost:8080/health"]
+      interval: 3s
+      timeout: 3s
+      start_period: 30s
+      retries: 30

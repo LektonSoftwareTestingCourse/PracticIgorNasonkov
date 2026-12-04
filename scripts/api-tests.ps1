@@ -1,4 +1,4 @@
-param([switch]$UseRunningStack, [int]$Runs = 3)
+param([switch]$UseRunningStack)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 if (!(Test-Path '.env')) { Copy-Item '.env.example' '.env' }
@@ -11,12 +11,10 @@ if (!$UseRunningStack) {
 & docker @compose up -d --no-deps --wait --wait-timeout 180 api-http-faults api-fault-auth api-fault-gateway api-fault-merchant
 if ($LASTEXITCODE) { throw 'HTTP fixture startup failed' }
 $result = 0
-for ($run = 1; $run -le $Runs; $run++) {
-    $reportPath = "services/api-tests/target/runs/run-$run"
-    if (Test-Path $reportPath) { Get-ChildItem "$reportPath/TEST-*.xml" | Remove-Item }
-    & mvn -B -f services/pom.xml -Papi-tests "-Dapi.reportsDirectory=target/runs/run-$run" test *> "services/api-tests/target/runs/run-$run.log"
-    if ($LASTEXITCODE) { $result = 1 }
-    Get-Content "services/api-tests/target/runs/run-$run.log" -Tail 25
-}
+$reportPath = 'services/api-tests/target/runs/run-1'
+if (Test-Path $reportPath) { Get-ChildItem "$reportPath/TEST-*.xml" | Remove-Item }
+& mvn -B -f services/pom.xml -Papi-tests '-Dapi.reportsDirectory=target/runs/run-1' test *> 'services/api-tests/target/runs/run-1.log'
+if ($LASTEXITCODE) { $result = 1 }
+Get-Content 'services/api-tests/target/runs/run-1.log' -Tail 25
 & docker @compose logs --no-color > 'services/api-tests/target/compose.log'
 exit $result

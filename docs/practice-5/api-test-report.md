@@ -150,7 +150,7 @@ bash scripts/api-tests.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/api-tests.ps1
 ```
 
-Команда поднимает/собирает основной стек, поднимает HTTP fixtures и выполняет три прогона. Ненулевой итоговый exit code сохраняется даже при последующих успешных прогонах. Для уже работающего пользовательского стека без пересоздания основных сервисов:
+Команда поднимает/собирает основной стек, поднимает HTTP fixtures и выполняет один прогон. При падении тестов возвращается ненулевой exit code. Отчёты сохраняются в `services/api-tests/target/runs/run-1`, лог — в `run-1.log`. Для уже работающего пользовательского стека без пересоздания основных сервисов:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/api-tests.ps1 -UseRunningStack

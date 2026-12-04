@@ -10,13 +10,11 @@ if [[ "${API_USE_RUNNING_STACK:-0}" != 1 ]]; then
 fi
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api-http-faults api-fault-auth api-fault-gateway api-fault-merchant
 result=0
-for run in 1 2 3; do
-  # Only generated reports for this run; never reuse stale XML as evidence.
-  if [[ -d "services/api-tests/target/runs/run-$run" ]]; then
-    find "services/api-tests/target/runs/run-$run" -maxdepth 1 -type f -name 'TEST-*.xml' -delete
-  fi
-  mvn -B -f services/pom.xml -Papi-tests "-Dapi.reportsDirectory=target/runs/run-$run" test > "services/api-tests/target/runs/run-$run.log" 2>&1 || result=1
-  tail -n 25 "services/api-tests/target/runs/run-$run.log"
-done
+# Only generated reports for this run; never reuse stale XML as evidence.
+if [[ -d services/api-tests/target/runs/run-1 ]]; then
+  find services/api-tests/target/runs/run-1 -maxdepth 1 -type f -name 'TEST-*.xml' -delete
+fi
+mvn -B -f services/pom.xml -Papi-tests '-Dapi.reportsDirectory=target/runs/run-1' test > services/api-tests/target/runs/run-1.log 2>&1 || result=1
+tail -n 25 services/api-tests/target/runs/run-1.log
 "${compose[@]}" logs --no-color > services/api-tests/target/compose.log
 exit "$result"

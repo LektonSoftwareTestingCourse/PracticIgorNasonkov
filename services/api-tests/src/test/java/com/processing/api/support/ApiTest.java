@@ -4,6 +4,7 @@ import io.restassured.builder.RequestSpecBuilder;
 import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 
 import java.time.Duration;
 import java.util.Map;
@@ -39,6 +40,23 @@ public abstract class ApiTest {
     protected static final RequestSpecification LOGGER = spec("logger", 8088);
     protected static final RequestSpecification MERCHANT = spec("merchant", 8084);
     protected static final RequestSpecification BIN = spec("bin", 8096);
+
+    @AfterEach
+    void restoreGatewayReadRoutes() {
+        // Negative contracts may expose real downstream 500s and open Gateway circuits.
+        // Recover through safe, valid HTTP probes, including after an assertion failure.
+        // Never retry the test request or replace its original failed assertion.
+        await().alias("Gateway card route recovers after negative contract")
+                .atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofSeconds(1))
+                .untilAsserted(() -> given().spec(GATEWAY).queryParam("limit", 1)
+                        .get("/api/cards").then().statusCode(200)
+                        .body("cards", notNullValue(), "total", greaterThanOrEqualTo(0)));
+        await().alias("Gateway logger route recovers after negative contract")
+                .atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofSeconds(1))
+                .untilAsserted(() -> given().spec(GATEWAY).queryParam("limit", 1)
+                        .get("/api/transactions/search").then().statusCode(200)
+                        .body("transactions", notNullValue(), "total", greaterThanOrEqualTo(0)));
+    }
 
     @BeforeAll
     static void requireStack() {

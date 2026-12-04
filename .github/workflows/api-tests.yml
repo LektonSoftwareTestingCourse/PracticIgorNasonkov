@@ -1,0 +1,59 @@
+name: Module 5 API contracts
+
+on:
+  push:
+    paths:
+      - 'services/**'
+      - 'scripts/api-tests*'
+      - '.github/workflows/api-tests.yml'
+      - 'docker-compose.yaml'
+      - 'docker-compose.api-tests.yaml'
+      - 'scripts/fixtures/**'
+      - '.env.example'
+      - 'docs/api-spec.md'
+  pull_request:
+    paths:
+      - 'services/**'
+      - 'scripts/api-tests*'
+      - '.github/workflows/api-tests.yml'
+      - 'docker-compose.yaml'
+      - 'docker-compose.api-tests.yaml'
+      - 'scripts/fixtures/**'
+      - '.env.example'
+      - 'docs/api-spec.md'
+  workflow_dispatch:
+
+concurrency:
+  group: api-contracts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+      - name: Run HTTP contracts (known defects are failures, not ignored)
+        run: bash scripts/api-tests.sh
+      - name: Collect service logs
+        if: always()
+        run: |
+          mkdir -p services/api-tests/target
+          docker compose -f docker-compose.yaml -f docker-compose.api-tests.yaml --profile api-tests logs --no-color > services/api-tests/target/compose.log
+      - name: Publish test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: module-5-api-results
+          path: |
+            services/api-tests/target/surefire-reports/
+            services/api-tests/target/runs/
+            services/api-tests/target/compose.log
+      - name: Stop CI stack
+        if: always()
+        run: docker compose -f docker-compose.yaml -f docker-compose.api-tests.yaml --profile api-tests down

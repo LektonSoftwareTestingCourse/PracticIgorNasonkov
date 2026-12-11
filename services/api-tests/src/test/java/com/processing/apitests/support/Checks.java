@@ -11,7 +11,7 @@ public final class Checks {
 
     /** Current Authorization implementation echoes the request MTI (0100 in our fixtures). */
     public static ValidatableResponse approved(Response response, String stan) {
-        return response.then().statusCode(200).contentType("application/json")
+        return response.then().log().ifValidationFails().statusCode(200).contentType("application/json")
                 .body(matchesJsonSchemaInClasspath("schemas/authorization-response.json"))
                 .body("mti", equalTo("0100")).body("stan", equalTo(stan))
                 .body("responseCode", equalTo("00")).body("status", equalTo("APPROVED"))

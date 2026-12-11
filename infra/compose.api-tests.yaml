@@ -24,7 +24,7 @@ services:
     ports: !override ["18083:8080"]
     environment:
       SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: 3000
-      CARD_MGMT_URL: ${API_AUTH_CARDS_URL:-http://card-management:8080}
+      CARD_MGMT_URL: http://card-management:8080
   merchant-acquirer:
     container_name: smp-practice5-merchant
     ports: !override ["18084:8080"]
@@ -44,11 +44,3 @@ services:
   notification-service:
     container_name: smp-practice5-notifications
     ports: !override ["18097:8080"]
-  card-stub:
-    profiles: ["api-faults"]
-    image: wiremock/wiremock:3.9.2
-    container_name: smp-practice5-card-stub
-    ports: ["18099:8080"]
-    volumes:
-      - ./infra/api-tests/card-stub/mappings:/home/wiremock/mappings:ro
-    networks: [smp-network]

@@ -1,5 +1,17 @@
 # API-тесты СМП — отчёт по практике 5
 
+> **Текущий режим запуска:** только baseline, без fault-тестов, остановки/перенастройки сервисов
+> и сбора Docker-логов. `FaultApiTest`, `TechnicalDeclinesApiTest` и HTTP-двойник CMS удалены.
+> Упоминания fault-фаз и их результатов ниже относятся к истории исследования, а не к текущему покрытию.
+> Технические отказы зависимостей больше не покрываются этим набором; полное выполнение критериев
+> всех статус-кодов и исходов бизнес-отказов этим изменением не заявляется.
+>
+> Для изоляции проверок неверной длины STAN/processingCode запросы направляются напрямую в Authorization
+> с ожиданием HTTP 400 и неизменности баланса. Это исключает накопление ошибок в общем circuit breaker Switch.
+> Прежнее Gateway-поведение для этих четырёх запросов больше не проверяется. Число baseline-проверок не изменилось.
+> Подтверждение трёх успешных прогонов после изменения требует работающего Docker; компиляция сама по себе
+> не подтверждает стабильность HTTP-прогона.
+
 ## 1. Покрытие
 
 ### 1.1. Объект и результат тестирования
@@ -27,7 +39,9 @@
 | `TransactionValidationApiTest` | 75 | PASS |
 | **Итого** | **369** | **PASS** |
 
-Отдельные технические сценарии находятся в `FaultApiTest` и `TechnicalDeclinesApiTest` и исключены из обычного прогона тегом `fault`.
+Технические fault-сценарии с остановкой сервисов, перестройкой окружения и HTTP-двойником CMS удалены из автоматического набора:
+они делали общий Compose-стек нестабильным и относились к интеграционному модулю. Автоматический прогон проверяет только
+независимый baseline без изменения состояния сервисов.
 
 | Фаза | Проверок | Failures / errors | Каталог подтверждения в `services/api-tests/target/manual-run/` |
 |---|---:|---|---|
@@ -266,18 +280,12 @@ HTTP-двойник CMS используется только в техниче�
 bash scripts/run-api-tests.sh
 ```
 
-Требуются Java 21, Maven, Bash и Docker Compose 2.24.4+. Используется выделенный Compose-проект `smp-practice5`, основной Compose и [`infra/compose.api-tests.yaml`](../../infra/compose.api-tests.yaml). Скрипт содержит подготовку стека, проверки готовности, Maven-прогон, отдельные fault-фазы, сохранение отчётов и очистку ресурсов своего проекта. Уже существующий одноимённый проект не принимается как тестовое окружение.
+Требуются Java 21, Maven, Bash и Docker Compose 2.24.4+. Используется выделенный Compose-проект `smp-practice5`, основной Compose и [`infra/compose.api-tests.yaml`](../../infra/compose.api-tests.yaml). Скрипт поднимает стек, ожидает готовности (тайм-аут 240 секунд), запускает Maven и удаляет ресурсы своего проекта. Fault-фаз и сбора Docker-логов нет. Уже существующий одноимённый проект не принимается как тестовое окружение.
 
-Три основных прогона с последующими fault-фазами:
+Три последовательных baseline-прогона без отключения сервисов:
 
 ```bash
 bash scripts/run-api-tests.sh --repeats 3
-```
-
-Только основной набор:
-
-```bash
-bash scripts/run-api-tests.sh --skip-faults
 ```
 
 PowerShell-вариант:
@@ -286,7 +294,7 @@ PowerShell-вариант:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-api-tests.ps1
 ```
 
-Порты выделенного стека: Gateway 18080, CMS 18081, Switch 18082, Authorization 18083, Merchant 18084, Terminal 18085, Logger 18088, BIN 18096, Notification 18097, WireMock 18099. Соответствующие порты должны быть свободны.
+Порты выделенного стека: Gateway 18080, CMS 18081, Switch 18082, Authorization 18083, Merchant 18084, Terminal 18085, Logger 18088, BIN 18096, Notification 18097. Соответствующие порты должны быть свободны.
 
 ### 7.2. Запуск на готовом стеке
 
@@ -296,10 +304,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-api-tests.ps
 mvn -B -f services/pom.xml -Papi-tests verify
 ```
 
-Адреса переопределяются свойствами `api.gateway.url`, `api.cards.url`, `api.switch.url`, `api.auth.url`, `api.merchant.url`, `api.logger.url`, `api.bin.url`, `api.stub.url`. Maven самостоятельно не поднимает контейнеры. Fault-тесты требуют специальных состояний зависимостей и исключены из обычного запуска.
+Адреса переопределяются свойствами `api.gateway.url`, `api.cards.url`, `api.switch.url`, `api.auth.url`, `api.merchant.url`, `api.logger.url`, `api.bin.url`. Maven самостоятельно не поднимает контейнеры. Fault-тестов нет. Surefire исключает только два удалённых fault-класса на случай оставшегося после старой сборки байткода.
 
 ### 7.3. CI и отчёты
 
 Автоматизация описана в [`.github/workflows/api-tests.yml`](../../.github/workflows/api-tests.yml): `push` и `pull_request` по путям сервисов и тестовой инфраструктуры, а также ручной `workflow_dispatch`. Окружение — Ubuntu и Temurin 21; команда — `bash scripts/run-api-tests.sh --repeats 3`; тайм-аут job — 45 минут. Surefire-отчёты и `target/run-artifacts` публикуются условием `always()`, в том числе при падении.
 
-Обычный Maven сохраняет результаты в `services/api-tests/target/surefire-reports`. Скриптовый запуск — в `services/api-tests/target/run-artifacts/<phase>/`; предыдущий каталог архивируется с датой. Фактические результаты, приведённые в этом отчёте, привязаны к явно указанным каталогам `target/manual-run`, а не к ещё не подтверждённому прогону CI. Каталоги `target` являются локальными артефактами сборки; для передачи результатов вместе с отчётом необходима их отдельная публикация.
+Обычный Maven сохраняет результаты в `services/api-tests/target/surefire-reports`. Скриптовый запуск — в `services/api-tests/target/run-artifacts/baseline-N/`; предыдущий каталог архивируется с датой. Сохраняются только XML/TXT-отчёты Surefire, Docker-логи не собираются: это не обязательный артефакт условия. Ошибка любого прогона сохраняет ненулевой код выхода, даже если следующий прогон успешен. Фактические результаты выше относятся к историческим каталогам `target/manual-run`, а не к ещё не подтверждённому прогону CI.

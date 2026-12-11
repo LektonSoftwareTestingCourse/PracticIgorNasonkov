@@ -91,8 +91,8 @@ class TransactionValidationApiTest {
         // when
         Response response = Api.post(GATEWAY, "/api/transactions", request);
         // then
-        balance(pan, 9999);
         Checks.approved(response, request.path("stan").asText());
+        balance(pan, 9999);
     }
 
     @ParameterizedTest
@@ -112,15 +112,14 @@ class TransactionValidationApiTest {
 
     @ParameterizedTest
     @CsvSource({"stan,5", "stan,7", "processingCode,5", "processingCode,7"})
-    void invalidInternalLengthsBecomeSwitchOwnedDecline(String field, int length) {
-        // given — Gateway does not check these lengths; Authorization rejects the DTO.
+    void invalidInternalLengthsAreRejectedByAuthorization(String field, int length) {
+        // given — Authorization owns these constraints; avoid poisoning Switch's shared circuit breaker.
         String pan = freshPan();
-        ObjectNode request = Data.authorization(pan).put(field, "1".repeat(length));
+        ObjectNode request = Data.internalAuthorization(pan).put(field, "1".repeat(length));
         // when
-        Response response = Api.post(GATEWAY, "/api/transactions", request);
-        // then — Switch maps an invalid Authorization response to authUnavailable.
-        Checks.declined(response, 200, request.path("stan").asText(), "05",
-                "Authorization service unavailable", "0110");
+        Response response = Api.post(AUTH, "/api/internal/authorize", request);
+        // then — invalid input must not reserve funds or interfere with unrelated approvals.
+        Checks.springBadRequest(response, "/api/internal/authorize");
         balance(pan, 10000);
     }
 

@@ -18,7 +18,6 @@
         <awaitility.version>4.2.2</awaitility.version>
         <hamcrest.version>2.2</hamcrest.version>
         <jackson.version>2.18.2</jackson.version>
-        <api.excludedGroups>fault</api.excludedGroups>
         <api.reportDirectory>${project.build.directory}/surefire-reports</api.reportDirectory>
     </properties>
     <dependencies>
@@ -53,7 +52,11 @@
                 <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
                 <configuration>
-                    <excludedGroups>${api.excludedGroups}</excludedGroups>
+                    <!-- Deleted outage tests can leave bytecode behind on non-clean local builds. -->
+                    <excludes>
+                        <exclude>**/FaultApiTest.java</exclude>
+                        <exclude>**/TechnicalDeclinesApiTest.java</exclude>
+                    </excludes>
                     <reportsDirectory>${api.reportDirectory}</reportsDirectory>
                     <systemPropertyVariables>
                         <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>

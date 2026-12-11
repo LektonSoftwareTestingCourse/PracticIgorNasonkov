@@ -30,9 +30,9 @@ class AuthorizationApiTest {
             default -> Api.post(AUTH, "/api/internal/authorize", request);
         };
         // then
+        Checks.approved(response, request.path("stan").asText());
         balance(pan, 9900);
         if (!entry.equals("authorization")) { eventuallyStored(pan, request.path("stan").asText()); }
-        Checks.approved(response, request.path("stan").asText());
     }
 
     @ParameterizedTest

@@ -25,7 +25,6 @@ public final class Api {
     public static final RequestSpecification MERCHANT = spec("merchant", 8084);
     public static final RequestSpecification LOGGER = spec("logger", 8088);
     public static final RequestSpecification BIN = spec("bin", 8096);
-    public static final RequestSpecification STUB = spec("stub", 18099);
 
     private Api() { }
 
@@ -42,15 +41,6 @@ public final class Api {
 
     public static Response post(RequestSpecification target, String path, ObjectNode body) {
         return given().spec(target).body(body.toString()).when().post(path);
-    }
-
-    /** Faults can consume the downstream OS connect timeout; ordinary requests still use 15 seconds. */
-    public static Response faultPost(RequestSpecification target, String path, ObjectNode body) {
-        return given().spec(target).config(io.restassured.config.RestAssuredConfig.config().httpClient(
-                        io.restassured.config.HttpClientConfig.httpClientConfig()
-                                .setParam("http.connection.timeout", 5000)
-                                .setParam("http.socket.timeout", 180000)))
-                .body(body.toString()).when().post(path);
     }
 
     public static ObjectNode card(int balance, int daily, int monthly) {

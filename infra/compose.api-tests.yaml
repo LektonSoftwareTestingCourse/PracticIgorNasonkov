@@ -1,0 +1,46 @@
+# Compose >= 2.24.4 is required for !override/!reset.
+# Isolated names, ports and project-owned volumes; never uses the developer's .env.
+services:
+  postgres:
+    container_name: smp-practice5-postgres
+    ports: !reset []
+  rabbitmq:
+    container_name: smp-practice5-rabbitmq
+    ports: !reset []
+  gateway:
+    container_name: smp-practice5-gateway
+    ports: !override ["18080:8080"]
+    environment:
+      TRANSACTIONS_RATE_LIMIT_CAPACITY: ${API_RATE_CAPACITY:-1000}
+      TRANSACTIONS_RATE_LIMIT_REFILL_PER_SECOND: ${API_RATE_REFILL:-1000}
+  card-management:
+    container_name: smp-practice5-cards
+    ports: !override ["18081:8080"]
+  switch:
+    container_name: smp-practice5-switch
+    ports: !override ["18082:8080"]
+  authorization:
+    container_name: smp-practice5-authorization
+    ports: !override ["18083:8080"]
+    environment:
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: 3000
+      CARD_MGMT_URL: http://card-management:8080
+  merchant-acquirer:
+    container_name: smp-practice5-merchant
+    ports: !override ["18084:8080"]
+  terminal-simulator:
+    container_name: smp-practice5-terminal
+    ports: !override ["18085:8080"]
+    environment:
+      SIMULATOR_CARDSAMOUNT: 2
+  transaction-logger:
+    container_name: smp-practice5-logger
+    ports: !override ["18088:8080"]
+    environment:
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: 3000
+  bin-lookup:
+    container_name: smp-practice5-bin
+    ports: !override ["18096:8080"]
+  notification-service:
+    container_name: smp-practice5-notifications
+    ports: !override ["18097:8080"]

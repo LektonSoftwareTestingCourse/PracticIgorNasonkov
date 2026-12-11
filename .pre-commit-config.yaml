@@ -26,7 +26,7 @@ repos:
     exclude: \.csv$
   - id: check-yaml
     name: "Check YAML syntax"
-    args: [ --allow-multiple ]
+    args: [ --allow-multiple, --unsafe ]
     exclude: ^starters/java/target/
   - id: check-json
     name: "Check JSON syntax"

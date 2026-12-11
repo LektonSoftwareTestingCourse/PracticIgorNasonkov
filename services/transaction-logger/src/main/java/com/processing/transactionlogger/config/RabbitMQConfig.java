@@ -54,4 +54,21 @@ public class RabbitMQConfig {
                 .to(smpTransactionsExchange)
                 .with(ROUTING_KEY);
     }
+
+    @Bean
+    public TopicExchange deadLetterExchange() {
+        return new TopicExchange(DLX_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue deadLetterQueue() {
+        return QueueBuilder.durable(DLQ_QUEUE)
+                .withArgument("x-message-ttl", 60_000)
+                .build();
+    }
+
+    @Bean
+    public Binding deadLetterBinding(TopicExchange deadLetterExchange, Queue deadLetterQueue) {
+        return BindingBuilder.bind(deadLetterQueue).to(deadLetterExchange).with(DLQ_ROUTING_KEY);
+    }
 }

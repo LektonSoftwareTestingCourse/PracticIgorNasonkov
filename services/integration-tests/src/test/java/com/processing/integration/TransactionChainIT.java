@@ -1,0 +1,141 @@
+package com.processing.integration;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.web.client.RestClient;
+
+import java.math.BigDecimal;
+import java.net.URI;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+/** Checks committed internal effects, not just the HTTP contract tested in practice 5. */
+class TransactionChainIT {
+    static final URI wiremockUrl = URI.create(System.getProperty("integration.wiremock.url"));
+    static final WireMock external = new WireMock(wiremockUrl.getHost(), wiremockUrl.getPort());
+    static final RestClient http = RestClient.create();
+    static final String cardsUrl = System.getProperty("integration.cards.url");
+    static final String switchUrl = System.getProperty("integration.switch.url");
+    static CachingConnectionFactory rabbitConnection;
+    static JdbcTemplate cardDb;
+    static JdbcTemplate authDb;
+    static JdbcTemplate loggerDb;
+
+    @BeforeAll
+    static void connectToChain() {
+        cardDb = database("cards");
+        authDb = database("auth");
+        loggerDb = database("logger");
+        rabbitConnection = new CachingConnectionFactory("localhost",
+                Integer.parseInt(System.getProperty("integration.rabbitmq.port")));
+        rabbitConnection.setUsername("integration");
+        rabbitConnection.setPassword("integration");
+    }
+
+    @BeforeEach
+    void isolate() {
+        cardDb.execute("TRUNCATE cards, reservations, reservation_rollbacks, outbox_event RESTART IDENTITY CASCADE");
+        authDb.execute("TRUNCATE limit_usage RESTART IDENTITY CASCADE");
+        loggerDb.execute("TRUNCATE transactions RESTART IDENTITY CASCADE");
+        RabbitAdmin admin = new RabbitAdmin(rabbitConnection);
+        admin.purgeQueue("transaction-log");
+        admin.purgeQueue("transaction-log-dlq");
+        external.resetMappings();
+        external.resetRequests();
+        external.register(get(urlEqualTo("/api/bin/400000"))
+                .willReturn(okJson("{\"bin\":\"400000\",\"issuerId\":\"ISS001\"}")));
+        external.register(post(urlEqualTo("/api/simulator/merchant/fee"))
+                .willReturn(okJson("{\"acquirerFee\":2}")));
+    }
+
+    @Test
+    void approvedTransactionCommitsLimitReservationAndAsyncLog() {
+        // Arrange via the real Card Management API; its generator supplies a fresh valid PAN.
+        JsonNode card = http.post().uri(cardsUrl + "/api/cards")
+                .body(Map.of("bin", "400000", "cardholderName", "INTEGRATION TEST", "currencyCode", "643",
+                        "dailyLimit", 1000, "monthlyLimit", 10000, "initialBalance", 5000))
+                .retrieve().body(JsonNode.class);
+        assertThat(card).isNotNull();
+        String pan = card.path("pan").asText();
+        http.patch().uri(cardsUrl + "/api/cards/" + pan).body(Map.of("status", "ACTIVE"))
+                .retrieve().toBodilessEntity();
+        String stan = String.format("%06d", UUID.randomUUID().getMostSignificantBits() & 0x7fffffffL);
+        stan = stan.substring(stan.length() - 6);
+        Instant transmission = Instant.now();
+        Map<String, Object> request = new HashMap<>();
+        request.putAll(Map.of("mti", "0200", "stan", stan, "pan", pan, "processingCode", "000000",
+                "amount", 100, "currencyCode", "643", "transmissionDateTime", transmission.toString(),
+                "terminalId", "TERM0001", "terminalType", "POS", "merchantId", "MERCH0000000001"));
+        request.put("mcc", "5411");
+        request.put("acquirerId", "ACQ001");
+
+        // This repository exposes /route on Switch; /authorize belongs to Authorization.
+        JsonNode response = http.post().uri(switchUrl + "/api/internal/route").body(request)
+                .retrieve().body(JsonNode.class);
+        assertThat(response).isNotNull();
+        assertThat(response.path("status").asText()).as("Switch response: %s", response).isEqualTo("APPROVED");
+        assertThat(response.path("responseCode").asText()).isEqualTo("00");
+        assertThat(response.path("stan").asText()).isEqualTo(stan);
+        // RRN is generated by Authorization, not supplied by the incoming request DTO.
+        String rrn = response.path("rrn").asText();
+        assertThat(rrn).matches("\\d{12}");
+
+        var usage = authDb.queryForMap("SELECT daily_amount, monthly_amount FROM limit_usage"
+                + " WHERE pan = ? AND usage_date = ?", pan, LocalDate.ofInstant(transmission, ZoneOffset.UTC));
+        assertThat((BigDecimal) usage.get("daily_amount")).isEqualByComparingTo("100");
+        assertThat((BigDecimal) usage.get("monthly_amount")).isEqualByComparingTo("100");
+        var reservation = cardDb.queryForMap("SELECT reservation_amount, status FROM reservations"
+                + " WHERE pan = ? AND rrn = ?", pan, rrn);
+        assertThat((BigDecimal) reservation.get("reservation_amount")).isEqualByComparingTo("100");
+        assertThat(reservation.get("status")).isEqualTo("RESERVED");
+        assertThat(cardDb.queryForObject("SELECT available_balance FROM cards WHERE pan = ?",
+                BigDecimal.class, pan)).isEqualByComparingTo("4900");
+
+        String expectedStan = stan;
+        await().atMost(5, SECONDS).pollInterval(100, MILLISECONDS).untilAsserted(() -> {
+            var rows = loggerDb.queryForList("SELECT pan, stan, amount, status, acquiring_fee"
+                    + " FROM transactions WHERE rrn = ?", rrn);
+            assertThat(rows).hasSize(1);
+            var logged = rows.getFirst();
+            assertThat(logged.get("pan")).isEqualTo(pan);
+            assertThat(logged.get("stan")).isEqualTo(expectedStan);
+            assertThat(logged.get("status")).isEqualTo("APPROVED");
+            assertThat((BigDecimal) logged.get("amount")).isEqualByComparingTo("100");
+            assertThat((BigDecimal) logged.get("acquiring_fee")).isEqualByComparingTo("2");
+        });
+        external.verifyThat(1, getRequestedFor(urlEqualTo("/api/bin/400000")));
+        external.verifyThat(1, postRequestedFor(urlEqualTo("/api/simulator/merchant/fee")));
+        assertThat(new RabbitAdmin(rabbitConnection).getQueueInfo("transaction-log-dlq").getMessageCount()).isZero();
+    }
+
+    private static JdbcTemplate database(String schema) {
+        return new JdbcTemplate(new DriverManagerDataSource(
+                System.getProperty("integration.postgres.url") + "?currentSchema=" + schema,
+                "integration", "integration"));
+    }
+
+    @AfterAll
+    static void disconnectFromChain() {
+        if (rabbitConnection != null) {
+            rabbitConnection.destroy();
+        }
+    }
+}

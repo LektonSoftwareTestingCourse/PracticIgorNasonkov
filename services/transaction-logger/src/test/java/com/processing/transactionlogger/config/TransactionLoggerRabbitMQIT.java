@@ -24,6 +24,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +38,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 class TransactionLoggerRabbitMQIT {
     @Container
     @ServiceConnection
-    static RabbitMQContainer rabbit = new RabbitMQContainer("rabbitmq:3.13-management-alpine");
+    static RabbitMQContainer rabbit = new RabbitMQContainer("rabbitmq:3.13-management");
     @Container
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -45,6 +46,7 @@ class TransactionLoggerRabbitMQIT {
     @Autowired RabbitTemplate template;
     @Autowired JdbcTemplate jdbc;
 
+    // Test-only transport adapter: the unmodified application has no JSON converter bean.
     @TestConfiguration(proxyBeanMethods = false)
     static class JsonConfiguration {
         @Bean
@@ -67,12 +69,13 @@ class TransactionLoggerRabbitMQIT {
         MessageProperties properties = new MessageProperties();
         properties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         template.send(RabbitMQConfig.EXCHANGE, RabbitMQConfig.ROUTING_KEY, new Message(poison, properties));
-        await().atMost(5, SECONDS).pollInterval(100, MILLISECONDS).untilAsserted(() -> {
-            Message deadLetter = template.receive(RabbitMQConfig.DLQ_QUEUE);
-            assertThat(deadLetter).isNotNull();
-            assertThat(deadLetter.getBody()).isEqualTo(poison);
-            assertThat(deadLetter.getMessageProperties().getHeaders()).containsKey("x-death");
-        });
+        Message deadLetter = await().atMost(5, SECONDS).pollInterval(100, MILLISECONDS)
+                .until(() -> template.receive(RabbitMQConfig.DLQ_QUEUE), Objects::nonNull);
+        assertThat(deadLetter.getBody()).isEqualTo(poison);
+        var deaths = deadLetter.getMessageProperties().getXDeathHeader();
+        assertThat(deaths).hasSize(1);
+        assertThat(deaths.getFirst().get("count")).isEqualTo(1L);
+        assertThat(deaths.getFirst().get("reason").toString()).isEqualTo("rejected");
         assertThat(template.receive(RabbitMQConfig.QUEUE)).isNull();
 
         UUID id = UUID.randomUUID();
@@ -83,8 +86,14 @@ class TransactionLoggerRabbitMQIT {
                 "POS", "MERCHANT1", "5411", "ACQ1", "ISSUER1", BigDecimal.ZERO,
                 TransactionStatus.APPROVED, null, "123456", 10, Instant.now(), Instant.now());
         template.convertAndSend(RabbitMQConfig.EXCHANGE, RabbitMQConfig.ROUTING_KEY, request);
-        await().atMost(5, SECONDS).pollInterval(100, MILLISECONDS).untilAsserted(() ->
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM transactions WHERE rrn = ?", Long.class, rrn))
-                        .isEqualTo(1L));
+        await().atMost(5, SECONDS).pollInterval(100, MILLISECONDS).untilAsserted(() -> {
+            var rows = jdbc.queryForList("SELECT status, amount FROM transactions WHERE rrn = ?", rrn);
+            assertThat(rows).hasSize(1);
+            var stored = rows.getFirst();
+            assertThat(stored.get("status")).isEqualTo("APPROVED");
+            assertThat((BigDecimal) stored.get("amount")).isEqualByComparingTo("100.00");
+        });
+        assertThat(new RabbitAdmin(template.getConnectionFactory())
+                .getQueueInfo(RabbitMQConfig.DLQ_QUEUE).getMessageCount()).isZero();
     }
 }

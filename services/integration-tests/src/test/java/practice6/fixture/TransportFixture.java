@@ -5,14 +5,13 @@ import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /** Loaded only for Switch/Logger; Authorization intentionally has no AMQP dependencies. */
-public final class TransportFixture {
-    private TransportFixture() {
-    }
-
-    public static void install(ConfigurableApplicationContext context) {
+public final class TransportFixture implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+    @Override
+    public void initialize(ConfigurableApplicationContext context) {
         context.addBeanFactoryPostProcessor(factory -> {
             factory.registerSingleton("practice6JsonConverter", new Jackson2JsonMessageConverter());
             if (factory.containsBeanDefinition("deadLetterExchange")) {

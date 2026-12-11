@@ -28,24 +28,12 @@ jobs:
       # this integration job explicitly excludes that class, not via global test configuration.
       - name: First verify (integration + unit except known validation defect)
         run: mvn -B -f services/pom.xml -Pintegration-tests verify -Dcheckstyle.skip=true '-Dtest=*Test,!GlobalExceptionHandlerTest' -Dsurefire.failIfNoSpecifiedTests=false
-      - name: Upload first run reports
+      - name: Clean up first run
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-tests-run-1
-          path: |
-            services/**/target/failsafe-reports/
-            services/**/target/surefire-reports/
-            services/integration-tests/target/service-logs/
+        run: docker compose -p smp-integration-tests -f services/integration-tests/compose.yaml down --volumes --remove-orphans
       - name: Second verify on the same runner (no clean)
         if: ${{ !cancelled() }}
         run: mvn -B -f services/pom.xml -Pintegration-tests verify -Dcheckstyle.skip=true '-Dtest=*Test,!GlobalExceptionHandlerTest' -Dsurefire.failIfNoSpecifiedTests=false
-      - name: Upload second run reports
+      - name: Clean up second run
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-tests-run-2
-          path: |
-            services/**/target/failsafe-reports/
-            services/**/target/surefire-reports/
-            services/integration-tests/target/service-logs/
+        run: docker compose -p smp-integration-tests -f services/integration-tests/compose.yaml down --volumes --remove-orphans

@@ -1,0 +1,139 @@
+name: ${INTEGRATION_COMPOSE_PROJECT:-smp-integration-tests}
+
+x-java: &java
+  image: eclipse-temurin:21-jre-alpine
+  # Use JARs built by this Maven reactor; do not rebuild services inside Docker.
+  entrypoint: ["java", "-Xmx256m", "-Dloader.path=/fixtures", "-cp", "/app/service.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+  logging: &no-logging
+    driver: none
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+    interval: 2s
+    timeout: 3s
+    retries: 60
+    start_period: 10s
+
+x-environment: &environment
+  SERVER_PORT: "8080"
+  SPRING_CONFIG_IMPORT: ""
+  SPRING_DATASOURCE_USERNAME: integration
+  SPRING_DATASOURCE_PASSWORD: integration
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_PORT: "5672"
+  SPRING_RABBITMQ_USERNAME: integration
+  SPRING_RABBITMQ_PASSWORD: integration
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    logging: *no-logging
+    environment:
+      POSTGRES_DB: integration
+      POSTGRES_USER: integration
+      POSTGRES_PASSWORD: integration
+    ports:
+      - "127.0.0.1:${INTEGRATION_POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-schemas.sql:/docker-entrypoint-initdb.d/01-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U integration -d integration"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    logging: *no-logging
+    environment:
+      RABBITMQ_DEFAULT_USER: integration
+      RABBITMQ_DEFAULT_PASS: integration
+    ports:
+      - "127.0.0.1:${INTEGRATION_RABBITMQ_PORT:-15673}:5672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  wiremock:
+    image: wiremock/wiremock:3.13.1
+    logging: *no-logging
+    ports:
+      - "127.0.0.1:${INTEGRATION_WIREMOCK_PORT:-18090}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/__admin/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  card-management:
+    <<: *java
+    environment:
+      <<: *environment
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/integration?currentSchema=cards
+      SPRING_FLYWAY_SCHEMAS: cards
+    volumes:
+      - ../card-management/target/card-management-${SERVICES_VERSION:-1.0.0}.jar:/app/service.jar:ro
+    ports:
+      - "127.0.0.1:${INTEGRATION_CARDS_PORT:-18081}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  authorization:
+    <<: *java
+    environment:
+      <<: *environment
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/integration?currentSchema=auth
+      SPRING_FLYWAY_SCHEMAS: auth
+      CARD_MGMT_URL: http://card-management:8080
+      BIN_LOOKUP_URL: http://wiremock:8080
+    volumes:
+      - ../authorization/target/authorization-${SERVICES_VERSION:-1.0.0}.jar:/app/service.jar:ro
+    depends_on:
+      card-management:
+        condition: service_healthy
+      wiremock:
+        condition: service_healthy
+
+  transaction-logger:
+    <<: *java
+    environment:
+      <<: *environment
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/integration?currentSchema=logger
+      SPRING_FLYWAY_SCHEMAS: logger
+    volumes:
+      - ../transaction-logger/target/transaction-logger-${SERVICES_VERSION:-1.0.0}.jar:/app/service.jar:ro
+      # Test-only JSON/DLX compatibility, discovered by Spring via spring.factories.
+      - ./target/test-classes/practice6:/fixtures/practice6:ro
+      - ./target/test-classes/META-INF:/fixtures/META-INF:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  switch:
+    <<: *java
+    environment:
+      <<: *environment
+      AUTH_URL: http://authorization:8080
+      LOGGER_URL: http://transaction-logger:8080
+      MERCHANT_URL: http://wiremock:8080
+    volumes:
+      - ../switch/target/switch-${SERVICES_VERSION:-1.0.0}.jar:/app/service.jar:ro
+      - ./target/test-classes/practice6:/fixtures/practice6:ro
+      - ./target/test-classes/META-INF:/fixtures/META-INF:ro
+    ports:
+      - "127.0.0.1:${INTEGRATION_SWITCH_PORT:-18082}:8080"
+    depends_on:
+      authorization:
+        condition: service_healthy
+      transaction-logger:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

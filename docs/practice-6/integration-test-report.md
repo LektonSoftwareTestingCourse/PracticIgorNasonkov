@@ -46,8 +46,10 @@ sequence. Поэтому здесь проверяется совместимо�
 
 ## 3. Изоляция и детерминизм
 
-- PostgreSQL 16 и RabbitMQ 3.13 объявлены статическими `@Container`: по экземпляру на класс,
-  без singleton-контейнеров всего набора и без reuse между прогонами.
+- В репозиторных и отдельном брокерном тесте PostgreSQL 16 и RabbitMQ 3.13 объявлены статическими
+  `@Container`: по экземпляру на класс, без singleton-контейнеров всего набора и без reuse между прогонами.
+  Сквозная цепочка использует отдельный Docker Compose-проект, создаваемый Maven перед тестом
+  и удаляемый вместе с volumes после него.
 - Перед тестом — `TRUNCATE ... RESTART IDENTITY CASCADE`; перед брокерными проверками — purge
   основной очереди и DLQ. Контейнеры не подключены к данным рабочего Docker Compose.
 - PAN генерируется на тест (в цепочке — реальным API Card Management), STAN — случайный шестизначный.
@@ -55,12 +57,19 @@ sequence. Поэтому здесь проверяется совместимо�
 - Arrange/Act/Assert не находятся в общей тестовой транзакции. Цепочка вызывает настоящие HTTP API,
   а проверки читает новыми JDBC-соединениями после коммитов сервисов.
 - Асинхронные проверки используют Awaitility: максимум **5 секунд**, интервал **100 мс**.
-  `Thread.sleep` нет. Таймаут старта приложений отдельно ограничен 60 секундами, это не ожидание сообщения.
+  `Thread.sleep` нет. Готовность окружения проверяет `docker compose up --wait` с отдельным
+  таймаутом 180 секунд и healthchecks, это не ожидание сообщения.
 - DLQ проверяется сразу, до TTL 60 секунд; сообщение извлекается один раз, assertions выполняются
   после ожидания, чтобы повторный polling не потерял уже извлечённое сообщение.
-- Порты PostgreSQL/RabbitMQ/WireMock и HTTP-сервисов динамические. Сервисы запускаются отдельными JVM
-  из собранных production JAR, адреса задаются аргументами командной строки. JVM завершаются в `@AfterAll`,
-  инфраструктуру удаляет Testcontainers. Логи приложений — `services/integration-tests/target/service-logs/`.
+- В Testcontainers порты динамические. У Compose-цепочки отдельные локальные порты:
+  PostgreSQL 15432, RabbitMQ 15673, WireMock 18090, Card Management 18081, Switch 18082.
+  Их можно переопределить Maven-свойствами `integration.postgres.port`, `integration.rabbitmq.port`,
+  `integration.wiremock.port`, `integration.cards.port`, `integration.switch.port`;
+  имя проекта — `integration.compose.project` (по умолчанию `smp-integration-tests`).
+  Сервисы запускаются из production JAR, собранных текущим Maven reactor, в Java 21-контейнерах.
+  Существующая тестовая настройка JSON/DLX подключается к Switch и Logger через штатный Spring
+  initializer из тестового `META-INF/spring.factories`, без собственного launcher и без изменения production-кода.
+  Сохранение логов контейнеров отключено (`logging.driver=none`), выгрузки логов и артефактов в CI нет.
 
 ## 4. Реализованная цепочка задания 3
 
@@ -71,7 +80,7 @@ flowchart LR
     Authorization -->|HTTP: карта и резерв| Cards[Card Management]
     Authorization -->|GET /api/bin/400000| BIN[WireMock: BIN Lookup — unmanaged]
     Switch -->|POST /api/simulator/merchant/fee| Merchant[WireMock: Merchant Acquirer — unmanaged]
-    Switch -->|JSON transaction.log| Rabbit[RabbitMQ — managed / Testcontainers]
+    Switch -->|JSON transaction.log| Rabbit[RabbitMQ — managed / Compose]
     Rabbit --> Logger[Transaction Logger]
     Cards --> CardDB[PostgreSQL schema cards — managed]
     Authorization --> AuthDB[PostgreSQL schema auth — managed]
@@ -89,7 +98,9 @@ Awaitility — тот же RRN, PAN, STAN, сумма 100, статус и ко�
 
 ## 5. Запуск, CI и фактические результаты
 
-Требования: JDK 21, Maven, запущенный Docker с Linux-контейнерами. Предварительно запускать полный стек СМП через Docker Compose не требуется: тест автоматически поднимает изолированное окружение и запускает необходимые сервисы.
+Требования: JDK 21, Maven, запущенный Docker с Linux-контейнерами и Docker Compose с поддержкой `up --wait`.
+Предварительно запускать полный стек СМП не требуется: Maven автоматически поднимает отдельное
+окружение из `services/integration-tests/compose.yaml` с готовыми JAR (без повторной сборки в Docker).
 Из корня репозитория:
 
 ```bash
@@ -103,6 +114,15 @@ mvn -B -f services/pom.xml -Pintegration-tests verify -Dcheckstyle.skip=true '-D
 остальные unit-тесты и JaCoCo quality gate Switch не пропускаются. Явный шаблон `*Test` не позволяет
 Surefire повторно запускать интеграционные `*IT`: их запускает только Failsafe.
 
+В тестовом модуле `exec-maven-plugin` вызывает Compose на `pre-integration-test`, затем Failsafe
+выполняет тест, а `post-integration-test` удаляет окружение (`down --volumes --remove-orphans`).
+Обычное падение теста сообщается на `verify`, уже после очистки. При ошибке старта/прерывании Maven
+локально нужно выполнить очистку вручную; Actions выполняет её отдельным шагом `if: always()`:
+
+```bash
+docker compose -p smp-integration-tests -f services/integration-tests/compose.yaml down --volumes --remove-orphans
+```
+
 Известный дефект валидации можно воспроизвести отдельно (ожидаются два падения, не зелёный результат):
 
 ```bash
@@ -115,5 +135,5 @@ mvn -B -f services/pom.xml -Ptransaction-logger test -Dtest=GlobalExceptionHandl
 
 Workflow [`.github/workflows/integration-tests.yml`](../../.github/workflows/integration-tests.yml)
 содержит job **`integration-tests`**: два последовательных `mvn verify` на одном runner без `clean`,
-отдельная выгрузка Surefire/Failsafe-отчётов и логов приложений каждого прогона. Запуск — push в ветку
+обязательная очистка Compose после каждого прогона, без сохранения логов и загрузки артефактов. Запуск — push в ветку
 `practice-6` / `practice-6-*`, pull request с изменениями сервисов или вручную `workflow_dispatch`.

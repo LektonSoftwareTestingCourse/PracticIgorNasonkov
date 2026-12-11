@@ -10,7 +10,15 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>integration-tests</artifactId>
-    <description>Managed PostgreSQL/RabbitMQ integration chain, without the full compose stack</description>
+    <description>Integration chain managed by Maven and Docker Compose</description>
+    <properties>
+        <integration.compose.project>smp-integration-tests</integration.compose.project>
+        <integration.postgres.port>15432</integration.postgres.port>
+        <integration.rabbitmq.port>15673</integration.rabbitmq.port>
+        <integration.wiremock.port>18090</integration.wiremock.port>
+        <integration.cards.port>18081</integration.cards.port>
+        <integration.switch.port>18082</integration.switch.port>
+    </properties>
     <dependencies>
         <!-- POM dependencies enforce reactor build order without loading service classes/configurations. -->
         <dependency>
@@ -62,21 +70,6 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>postgresql</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>rabbitmq</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <groupId>org.wiremock</groupId>
             <artifactId>wiremock-standalone</artifactId>
             <version>3.13.1</version>
@@ -86,12 +79,64 @@
     <build>
         <plugins>
             <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.6.3</version>
+                <configuration>
+                    <executable>docker</executable>
+                    <workingDirectory>${project.basedir}</workingDirectory>
+                    <environmentVariables>
+                        <SERVICES_VERSION>${project.version}</SERVICES_VERSION>
+                        <INTEGRATION_COMPOSE_PROJECT>${integration.compose.project}</INTEGRATION_COMPOSE_PROJECT>
+                        <INTEGRATION_POSTGRES_PORT>${integration.postgres.port}</INTEGRATION_POSTGRES_PORT>
+                        <INTEGRATION_RABBITMQ_PORT>${integration.rabbitmq.port}</INTEGRATION_RABBITMQ_PORT>
+                        <INTEGRATION_WIREMOCK_PORT>${integration.wiremock.port}</INTEGRATION_WIREMOCK_PORT>
+                        <INTEGRATION_CARDS_PORT>${integration.cards.port}</INTEGRATION_CARDS_PORT>
+                        <INTEGRATION_SWITCH_PORT>${integration.switch.port}</INTEGRATION_SWITCH_PORT>
+                    </environmentVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>compose-up</id>
+                        <phase>pre-integration-test</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>
+                                <argument>compose</argument>
+                                <argument>-f</argument><argument>compose.yaml</argument>
+                                <argument>up</argument><argument>--detach</argument>
+                                <argument>--wait</argument><argument>--wait-timeout</argument><argument>180</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>compose-down</id>
+                        <phase>post-integration-test</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>
+                                <argument>compose</argument>
+                                <argument>-f</argument><argument>compose.yaml</argument>
+                                <argument>down</argument><argument>--volumes</argument><argument>--remove-orphans</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <systemPropertyVariables>
-                        <services.directory>${project.basedir}/..</services.directory>
-                        <services.version>${project.version}</services.version>
+                        <integration.postgres.url>jdbc:postgresql://localhost:${integration.postgres.port}/integration</integration.postgres.url>
+                        <integration.rabbitmq.port>${integration.rabbitmq.port}</integration.rabbitmq.port>
+                        <integration.wiremock.url>http://localhost:${integration.wiremock.port}</integration.wiremock.url>
+                        <integration.cards.url>http://localhost:${integration.cards.port}</integration.cards.url>
+                        <integration.switch.url>http://localhost:${integration.switch.port}</integration.switch.url>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

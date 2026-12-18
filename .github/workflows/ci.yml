@@ -5,9 +5,8 @@ name: CI Pipeline
 # компиляцию Java-модулей и сборку frontend. Секреты и вход в registry не требуются.
 #
 # Тяжёлые проверки (docker build + smoke/e2e/load-smoke) вынесены в
-# practice-run.yml и запускаются вручную через workflow_dispatch — см.
-# docs/submission-guide.md. Так мы не расходуем Actions-минуты на docker-сборку
-# при каждом коммите.
+# practice-run.yml: E2E запускаются на push в main и PR в main,
+# smoke/load — вручную через workflow_dispatch.
 #
 # Студенческие тесты не предназначены для слияния в main эталонного репозитория.
 # PR — только для инфраструктурных изменений от преподавателей в эталонном репозитории.

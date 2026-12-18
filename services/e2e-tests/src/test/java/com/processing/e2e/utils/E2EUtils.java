@@ -39,7 +39,7 @@ public final class E2EUtils {
 
     public record Reply(int status, JsonNode body) { }
 
-    record State(BigDecimal balance, BigDecimal daily, BigDecimal monthly,
+    public record State(BigDecimal balance, BigDecimal daily, BigDecimal monthly,
                  long reservations, long rollbacks, long notifications) { }
 
     private static String config(String property, String environment, String fallback) {

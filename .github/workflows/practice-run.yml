@@ -167,7 +167,7 @@ jobs:
         GHCR_USER: ${{ env.GHCR_USER }}
 
     - name: Run all mandatory E2E scenarios
-      run: mvn -B -f services/pom.xml -Pe2e-tests -pl e2e-tests -Dtest=E2ETests test
+      run: mvn -B -f services/pom.xml -Pe2e-tests -pl e2e-tests -am -Dtest=E2ETests -Dsurefire.failIfNoSpecifiedTests=false test
 
     - name: Collect stack diagnostics
       if: always()

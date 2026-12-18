@@ -1,4 +1,4 @@
-package com.processing.e2e;
+package com.processing.e2e.utils;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,7 +26,7 @@ import java.util.List;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
-final class E2EUtils {
+public final class E2EUtils {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static final String GATEWAY = config("e2e.gateway", "GATEWAY_URL", "http://localhost:8080");
@@ -37,7 +37,7 @@ final class E2EUtils {
 
     private E2EUtils() { }
 
-    record Reply(int status, JsonNode body) { }
+    public record Reply(int status, JsonNode body) { }
 
     record State(BigDecimal balance, BigDecimal daily, BigDecimal monthly,
                  long reservations, long rollbacks, long notifications) { }
@@ -46,7 +46,7 @@ final class E2EUtils {
         return System.getProperty(property, System.getenv().getOrDefault(environment, fallback));
     }
 
-    static void awaitStack() {
+    public static void awaitStack() {
         await().alias("Gateway and database readiness").atMost(Duration.ofSeconds(90))
                 .ignoreExceptions().untilAsserted(() -> {
                     assertEquals(200, send("GET", GATEWAY + "/health", null).status());
@@ -57,7 +57,7 @@ final class E2EUtils {
         awaitAuthorization(true);
     }
 
-    static String createCard(long balance, long daily, long monthly) {
+    public static String createCard(long balance, long daily, long monthly) {
         ObjectNode body = JSON.createObjectNode().put("bin", "400000").put("cardholderName", "E TWO E TEST")
                 .put("currencyCode", "643").put("initialBalance", balance)
                 .put("dailyLimit", daily).put("monthlyLimit", monthly);
@@ -69,7 +69,7 @@ final class E2EUtils {
         return pan;
     }
 
-    static ObjectNode purchase(String pan, long amount) {
+    public static ObjectNode purchase(String pan, long amount) {
         return JSON.createObjectNode().put("mti", "0100")
                 .put("stan", String.format("%06d", ThreadLocalRandom.current().nextInt(1_000_000)))
                 .put("pan", pan).put("processingCode", "000000").put("amount", amount).put("currencyCode", "643")
@@ -79,16 +79,16 @@ final class E2EUtils {
                 .put("acquirerId", "ACQ001").put("issuerId", "ISS001");
     }
 
-    static Reply transact(ObjectNode request) {
+    public static Reply transact(ObjectNode request) {
         return send("POST", GATEWAY + "/api/transactions", request);
     }
 
-    static Reply rollback(String pan, String rrn, long amount) {
+    public static Reply rollback(String pan, String rrn, long amount) {
         ObjectNode request = JSON.createObjectNode().put("pan", pan).put("rrn", rrn).put("amount", amount);
         return send("POST", AUTH + "/api/internal/rollback", request);
     }
 
-    static void assertApproved(Reply reply, ObjectNode request) {
+    public static void assertApproved(Reply reply, ObjectNode request) {
         assertEquals(200, reply.status(), reply.body().toString());
         assertEquals("APPROVED", reply.body().path("status").asText());
         assertEquals("00", reply.body().path("responseCode").asText());
@@ -97,7 +97,7 @@ final class E2EUtils {
         assertTrue(reply.body().path("authCode").asText().matches("[A-Z0-9]{6}"), reply.body().toString());
     }
 
-    static void assertDeclined(Reply reply, ObjectNode request, String code) {
+    public static void assertDeclined(Reply reply, ObjectNode request, String code) {
         assertEquals(200, reply.status(), reply.body().toString());
         assertEquals("DECLINED", reply.body().path("status").asText());
         assertEquals(code, reply.body().path("responseCode").asText());
@@ -106,7 +106,7 @@ final class E2EUtils {
         assertTrue(reply.body().path("authCode").isNull(), reply.body().toString());
     }
 
-    static void assertMoney(String pan, long expected) {
+    public static void assertMoney(String pan, long expected) {
         // Gateway's card cache keys include query parameters but ignore Cache-Control.
         Reply card = send("GET", GATEWAY + "/api/cards/" + pan + "?e2e=" + UUID.randomUUID(), null);
         assertEquals(200, card.status(), card.body().toString());
@@ -114,17 +114,17 @@ final class E2EUtils {
         assertDecimal(expected, decimal("SELECT available_balance FROM cards WHERE pan = ?", pan));
     }
 
-    static void assertLimits(String pan, long daily, long monthly) {
+    public static void assertLimits(String pan, long daily, long monthly) {
         assertDecimal(daily, decimal("SELECT COALESCE(SUM(daily_amount), 0) FROM limit_usage WHERE pan = ?", pan));
         assertDecimal(monthly, decimal("SELECT COALESCE(MAX(monthly_amount), 0) FROM limit_usage WHERE pan = ?", pan));
     }
 
-    static void assertReservation(String pan, String rrn, long amount) {
+    public static void assertReservation(String pan, String rrn, long amount) {
         assertEquals(1, count("reservations", pan));
         assertDecimal(amount, decimal("SELECT reservation_amount FROM reservations WHERE pan = ? AND rrn = ?", pan, rrn));
     }
 
-    static State state(String pan) {
+    public static State state(String pan) {
         return new State(decimal("SELECT available_balance FROM cards WHERE pan = ?", pan),
                 decimal("SELECT COALESCE(SUM(daily_amount), 0) FROM limit_usage WHERE pan = ?", pan),
                 decimal("SELECT COALESCE(MAX(monthly_amount), 0) FROM limit_usage WHERE pan = ?", pan),
@@ -132,7 +132,7 @@ final class E2EUtils {
                 decimal("SELECT COUNT(*) FROM card_notifications WHERE payload ->> 'pan' = ?", pan).longValueExact());
     }
 
-    static void assertUnchanged(String pan, State before) {
+    public static void assertUnchanged(String pan, State before) {
         // Observe absence over a window, rather than passing before an asynchronous event arrives.
         await().alias("No money, counter, reservation or notification changes for " + pan)
                 .during(Duration.ofSeconds(2)).atMost(TIMEOUT).untilAsserted(() -> {
@@ -141,7 +141,7 @@ final class E2EUtils {
                 });
     }
 
-    static void awaitTrace(ObjectNode request, Reply response) {
+    public static void awaitTrace(ObjectNode request, Reply response) {
         await().alias("Logger trace for STAN " + request.path("stan").asText()).atMost(TIMEOUT).untilAsserted(() -> {
             Reply search = send("GET", GATEWAY + "/api/transactions/search?pan=" + request.path("pan").asText(), null);
             assertEquals(200, search.status(), search.body().toString());
@@ -165,14 +165,14 @@ final class E2EUtils {
         });
     }
 
-    static void awaitNotification(String pan, String type, String rrn, long amount) {
+    public static void awaitNotification(String pan, String type, String rrn, long amount) {
         await().alias("Notification " + type + " for " + rrn).atMost(TIMEOUT).untilAsserted(() ->
                 assertEquals(1, decimal("SELECT COUNT(*) FROM card_notifications WHERE payload ->> 'pan' = ? "
                         + "AND event_type = ? AND payload ->> 'rrn' = ? AND (payload ->> 'amount')::numeric = ?::numeric",
                         pan, type, rrn, Long.toString(amount)).longValueExact()));
     }
 
-    static long count(String table, String pan) {
+    public static long count(String table, String pan) {
         if (!table.equals("reservations") && !table.equals("reservation_rollbacks")) {
             throw new IllegalArgumentException("Unsupported table: " + table);
         }
@@ -238,7 +238,7 @@ final class E2EUtils {
         }
     }
 
-    static void snapshot(String scenario) {
+    public static void snapshot(String scenario) {
         try (var connection = connection()) {
             for (String pan : CREATED_CARDS) {
                 ObjectNode data = JSON.createObjectNode().put("time", Instant.now().toString())
@@ -265,7 +265,7 @@ final class E2EUtils {
         }
     }
 
-    static void awaitAuthorization(boolean available) {
+    public static void awaitAuthorization(boolean available) {
         await().alias("Authorization available=" + available).atMost(Duration.ofSeconds(90)).until(() -> {
             try {
                 return (send("GET", AUTH + "/health", null).status() == 200) == available;
@@ -275,7 +275,7 @@ final class E2EUtils {
         });
     }
 
-    static void compose(String action, String service) {
+    public static void compose(String action, String service) {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (root != null && !Files.exists(root.resolve("docker-compose.yaml"))) {
             root = root.getParent();
